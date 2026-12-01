@@ -44,16 +44,13 @@ jobs:
           docker push $IMAGE:${{ github.sha }}
           docker push $IMAGE:latest
       - name: Scan image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
-          severity: LOW,MEDIUM,HIGH,CRITICAL
-          format: table
-          output: trivy-report.txt
-          exit-code: "0"
-      - name: Show scan report
-        run: cat trivy-report.txt
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" \
+            aquasec/trivy:0.58.1 image --severity LOW,MEDIUM,HIGH,CRITICAL \
+            --format table -o /out/trivy-report.txt $IMAGE:${{ github.sha }}
+          cat trivy-report.txt
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: trivy-report
           path: trivy-report.txt
