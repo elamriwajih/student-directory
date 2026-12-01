@@ -1,13 +1,13 @@
 # Student Directory — CS353 Lab 10 mini-project
 
-A small **Python + Flask + SQLite** web app, packaged with **Docker**, built and published by **GitLab CI/CD**, and deployed to **Kubernetes** with a ConfigMap, a Secret, persistent storage (PV/PVC), RBAC and a hardened security context.
+A small **Python + Flask + SQLite** web app, packaged with **Docker**, built and published by **GitHub Actions**, and deployed to **Kubernetes** with a ConfigMap, a Secret, persistent storage (PV/PVC), RBAC and a hardened security context.
 
 ```
 Browser ──► Service (NodePort 30080) ──► Deployment ──► Pod (Flask / gunicorn, uid 10001)
                                                          ├─ ConfigMap  APP_TITLE, DB_PATH
                                                          ├─ Secret     SECRET_KEY
                                                          └─ PVC ─► PV  /data/students.db
-Source ──► GitLab repo ──► CI: test → build → push → scan ──► GitLab Container Registry
+Source ──► GitHub repo ──► Actions: test → build → push → scan ──► GitHub Container Registry (ghcr.io)
 ```
 
 ## Project layout
@@ -18,7 +18,7 @@ Source ──► GitLab repo ──► CI: test → build → push → scan ─�
 | `requirements.txt`, `requirements-dev.txt` | Runtime and test dependencies (pinned) |
 | `tests/` | pytest unit tests (run in the CI `test` stage) |
 | `Dockerfile`, `.dockerignore` | Multi-stage image, non-root user, no pip at runtime |
-| `.gitlab-ci.yml` | `test → build → push → scan` pipeline (+ manual Kaniko fallback) |
+| `.github/workflows/ci.yml` | GitHub Actions pipeline: `test → build → push → scan` |
 | `k8s/` | `configmap`, `secret`, `pv`, `pvc`, `deployment`, `service`, `rbac` manifests |
 | `scripts/deploy.ps1`, `scripts/deploy.sh` | One-command deploy to Docker Desktop Kubernetes |
 | `evidence/` | Captured command outputs and Trivy scan reports |
@@ -52,39 +52,35 @@ docker run -d --name student-directory -p 8080:5000 \
 # open http://localhost:8080 and add a student
 ```
 
-## Part C — GitLab repository and pipeline
+## Part C — GitHub repository and pipeline
 
-```bash
-git remote add origin https://gitlab.com/<namespace>/student-directory.git
-git push -u origin main
-```
-The pipeline runs automatically:
+Repository: **https://github.com/elamriwajih/student-directory** (private).
 
-| Stage | Job | What it does |
-|---|---|---|
-| test | `unit-tests` | installs deps, runs pytest, publishes a JUnit report |
-| build | `build-image` | `docker build` (Docker-in-Docker), saves the image as an artifact |
-| push | `push-image` | logs in with `$CI_REGISTRY_USER`/`$CI_REGISTRY_PASSWORD`, pushes `:<sha>` and `:latest` |
-| scan | `trivy-scan` | scans the pushed image, keeps `trivy-report.txt` as an artifact |
-| push (manual) | `build-push-kaniko` | **fallback** if the Runner does not allow privileged Docker-in-Docker |
+The pipeline (`.github/workflows/ci.yml`) runs on every push to `main`:
 
-The image ends up at **Deploy → Container Registry** as `registry.gitlab.com/<namespace>/student-directory`.
+| Job / step | What it does |
+|---|---|
+| `test` | installs deps and runs pytest |
+| `build-push` → Build | `docker build` tagged with the commit SHA and `latest` |
+| `build-push` → Push | logs in to `ghcr.io` with the built-in `GITHUB_TOKEN`, pushes both tags |
+| `build-push` → Trivy | scans the pushed image, uploads `trivy-report` as an artifact |
 
-**F1 — CI/CD variables.** The pipeline only uses GitLab's predefined, job-scoped registry credentials, so nothing secret is in the repo. If you add your own (for example a `KUBE_TOKEN` or a Docker Hub password) create it under **Settings → CI/CD → Variables** with **Masked** and **Protected** ticked and reference it as `$NAME`.
+The image appears under the repository's **Packages** as `ghcr.io/elamriwajih/student-directory`.
+
+**F1 — Secrets in CI.** The workflow uses only the automatic `GITHUB_TOKEN` (valid for one run, limited by `permissions: packages: write`), so no credential is in the repository. Any extra credential goes in **Settings → Secrets and variables → Actions** and is used as `${{ secrets.NAME }}`; GitHub masks it in logs.
 
 ## Part D/E — Kubernetes (Docker Desktop)
 
-1. Create a GitLab **Deploy Token** (Settings → Repository → Deploy tokens, scope `read_registry`).
+1. Create a GitHub **Personal Access Token (classic)** with only `read:packages` (Settings → Developer settings → Personal access tokens).
 2. Deploy (the script asks for the token and never writes it to disk):
 
 ```powershell
-.\scripts\deploy.ps1 -Image registry.gitlab.com/<namespace>/student-directory:latest
+.\scripts\deploy.ps1
 ```
 or manually:
 ```bash
-kubectl create secret docker-registry gitlab-registry --docker-server=registry.gitlab.com \
-  --docker-username=<deploy-token-user> --docker-password=<deploy-token>
-# edit the image: line in k8s/deployment.yaml (2 places), then:
+kubectl create secret docker-registry ghcr-registry --docker-server=ghcr.io \
+  --docker-username=<github-user> --docker-password=<token>
 kubectl apply -f k8s/
 kubectl rollout status deployment/student-directory
 ```
@@ -105,7 +101,7 @@ Change the title: `kubectl edit configmap student-directory-config` then `kubect
 
 ## Part F — Security
 
-* **F2 Scan:** `trivy image registry.gitlab.com/<namespace>/student-directory:latest` (also runs in CI). Reports are in `evidence/scan/`.
+* **F2 Scan:** `trivy image ghcr.io/elamriwajih/student-directory:latest` (also runs in CI). Reports are in `evidence/scan/`.
 * **F3 RBAC:** `k8s/rbac.yaml` creates a read-only Role (get/list/watch on pods, services, configmaps, PVCs, deployments; **no secrets**) bound to the `student-viewer` ServiceAccount/User. Test:
   ```bash
   kubectl auth can-i list pods   --as=system:serviceaccount:default:student-viewer   # yes
@@ -130,6 +126,6 @@ The app recreates its table on every connection, so it keeps answering (with an 
 ## Clean up
 
 ```bash
-kubectl delete -f k8s/ && kubectl delete secret gitlab-registry
+kubectl delete -f k8s/ && kubectl delete secret ghcr-registry
 docker rm -f student-directory && docker volume rm student-data
 ```

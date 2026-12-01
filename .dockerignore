@@ -1,5 +1,5 @@
 .git
-.gitlab-ci.yml
+.github/
 __pycache__/
 *.pyc
 .pytest_cache/

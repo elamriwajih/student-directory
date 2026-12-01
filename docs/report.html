@@ -25,12 +25,12 @@ img { max-width: 100%; border: 1px solid #ccd3e0; border-radius: 4px; }
 </style></head><body>
 
 <h1>CS353 Lab 10 — Student Directory: from a small web app to a secure Kubernetes deployment</h1>
-<div class="meta">Student: <b>__________________</b> &nbsp;·&nbsp; Group: <b>______</b> &nbsp;·&nbsp; GitLab project: <b>https://gitlab.com/&lt;namespace&gt;/student-directory</b> &nbsp;·&nbsp; Date: December 2026</div>
+<div class="meta">Student: <b>__________________</b> &nbsp;·&nbsp; Group: <b>______</b> &nbsp;·&nbsp; GitHub repository: <b>https://github.com/elamriwajih/student-directory</b> &nbsp;·&nbsp; Date: December 2026</div>
 
 <h2>1. Architecture</h2>
 <div class="row">
 <div>
-<p>The application is a Flask + SQLite <b>Student Directory</b> (list students, add one with a form). It is served by gunicorn inside a Docker image that GitLab CI tests, builds, pushes to the GitLab Container Registry and scans. Kubernetes pulls that image (with an <code>imagePullSecret</code>) and runs <b>one</b> Pod.</p>
+<p>The application is a Flask + SQLite <b>Student Directory</b> (list students, add one with a form). It is served by gunicorn inside a Docker image that GitHub Actions tests, builds, pushes to the GitHub Container Registry (ghcr.io) and scans. Kubernetes pulls that image (with an <code>imagePullSecret</code>) and runs <b>one</b> Pod.</p>
 <ul>
 <li><b>ConfigMap</b> <code>student-directory-config</code>: <code>APP_TITLE</code>, <code>DB_PATH=/data/students.db</code>.</li>
 <li><b>Secret</b> <code>student-directory-secret</code>: <code>SECRET_KEY</code> (signs the Flask session cookie; dummy value).</li>
@@ -52,8 +52,8 @@ Pod ─ container uid 10001, read-only rootfs
  ├── /data ◄── PVC ──► PV (hostPath)
  └── /tmp  ◄── emptyDir
 
-git push ─► GitLab CI: test → build → push → scan
-                         └─► Container Registry
+git push ─► GitHub Actions: test → build → push → scan
+                         └─► ghcr.io registry
                                (:sha, :latest)</pre>
 </div>
 
@@ -68,19 +68,19 @@ student-directory   student-directory:1.1   Up 6 seconds (health: starting)   0.
 $ docker exec student-directory id            →  uid=10001(app) gid=10001(app)
 $ curl -d "name=Yasmine&email=yasmine@school.tn" http://localhost:8080/add   →  HTTP 302, record listed</pre>
 
-<h2>3. Part C — GitLab repository and CI/CD pipeline</h2>
+<h2>3. Part C — GitHub repository and CI/CD pipeline (GitHub Actions)</h2>
+<p>GitHub was used instead of GitLab; <code>.github/workflows/ci.yml</code> plays the role of <code>.gitlab-ci.yml</code> and GHCR replaces the GitLab Container Registry.</p>
 <table>
-<tr><th>Stage / job</th><th>Image</th><th>What it does</th></tr>
-<tr><td>test / <code>unit-tests</code></td><td>python:3.12-slim</td><td><code>pip install -r requirements-dev.txt</code>, <code>pytest</code>, JUnit report shown in the MR/pipeline</td></tr>
-<tr><td>build / <code>build-image</code></td><td>docker:27 + dind</td><td><code>docker build -t $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA .</code>, image saved as artifact</td></tr>
-<tr><td>push / <code>push-image</code></td><td>docker:27 + dind</td><td><code>docker login</code> with <code>$CI_REGISTRY_USER</code>/<code>$CI_REGISTRY_PASSWORD</code> (via <code>--password-stdin</code>), push <code>:sha</code> and <code>:latest</code> (default branch only)</td></tr>
-<tr><td>scan / <code>trivy-scan</code></td><td>aquasec/trivy</td><td>scans the pushed image, stores <code>trivy-report.txt</code> as an artifact</td></tr>
-<tr><td>push / <code>build-push-kaniko</code> (manual)</td><td>kaniko</td><td>alternative build + push when the Runner does not support privileged Docker-in-Docker</td></tr>
+<tr><th>Job / step</th><th>What it does</th></tr>
+<tr><td><code>test</code></td><td>sets up Python 3.12, <code>pip install -r requirements-dev.txt</code>, <code>pytest -v</code></td></tr>
+<tr><td><code>build-push</code> → Build</td><td><code>docker build -t ghcr.io/&lt;owner&gt;/student-directory:&lt;sha&gt; -t ...:latest .</code></td></tr>
+<tr><td><code>build-push</code> → Push</td><td>logs in to ghcr.io with the automatic <code>GITHUB_TOKEN</code> and pushes both tags (main branch only)</td></tr>
+<tr><td><code>build-push</code> → Trivy</td><td>scans the pushed image and uploads <code>trivy-report.txt</code> as an artifact</td></tr>
 </table>
-<div class="box"><b>Insert here:</b> screenshot of the successful pipeline (CI/CD → Pipelines) and of the image in Deploy → Container Registry.</div>
+<div class="box"><b>Insert here:</b> screenshot of the green workflow run (Actions tab) and of the image under the repository's Packages.</div>
 
 <h2>4. Part D &amp; E — Kubernetes deployment, configuration and storage</h2>
-<pre>$ kubectl create secret docker-registry gitlab-registry --docker-server=registry.gitlab.com --docker-username=&lt;deploy-token-user&gt; --docker-password=****
+<pre>$ kubectl create secret docker-registry ghcr-registry --docker-server=ghcr.io --docker-username=&lt;github-user&gt; --docker-password=****
 $ kubectl apply -f k8s/
 $ kubectl get deployment,pods,svc -l app=student-directory
 deployment.apps/student-directory   1/1     1            1           16s
@@ -110,9 +110,9 @@ $ curl -s http://localhost:30080/ | grep -E "Served by|@school"
   1 Ahmed ahmed@school.tn   2 Sara sara@school.tn          ← same records, new Pod</pre>
 
 <h2>5. Part F — Security practices</h2>
-<h3>F1 — GitLab CI/CD variables</h3>
-<p>No credential is written in the repository. The pipeline uses GitLab's job-scoped <code>$CI_REGISTRY_USER</code>/<code>$CI_REGISTRY_PASSWORD</code>, piped to <code>docker login --password-stdin</code> so they never appear in the job log. Any extra credential (e.g. a Docker Hub token) is added in <i>Settings → CI/CD → Variables</i> as <b>Masked</b> and <b>Protected</b> (only protected branches/tags receive it). The Kubernetes registry Deploy Token is typed at deploy time and stored only in the cluster Secret.</p>
-<div class="box"><b>Insert here:</b> screenshot of Settings → CI/CD → Variables with values hidden.</div>
+<h3>F1 — CI/CD secrets (GitHub Actions)</h3>
+<p>No credential is written in the repository. The workflow logs in to ghcr.io with the automatic <code>GITHUB_TOKEN</code>, which GitHub creates for each run, masks in logs, and limits with <code>permissions: packages: write</code>. Any extra credential would be stored in <i>Settings → Secrets and variables → Actions</i> and referenced as <code>${{ secrets.NAME }}</code>. The token Kubernetes uses to pull the image (<code>read:packages</code> only) is typed at deploy time and stored only in the cluster Secret.</p>
+<div class="box"><b>Insert here:</b> screenshot of Settings → Secrets and variables → Actions (values are never shown).</div>
 
 <h3>F2 — Image vulnerability scan (Trivy 0.58)</h3>
 <table>
@@ -160,14 +160,14 @@ $ kubectl cp "./students-backup.db" "${POD}:/data/students.db"   → page shows 
 <tr><td><code>kubectl exec</code>/<code>cp</code> printed “Defaulted container … out of … fix-data-permissions (init)”.</td><td>Annotation <code>kubectl.kubernetes.io/default-container: student-directory</code>.</td></tr>
 <tr><td>Deleting the DB file (Part H) would break queries with “no such table”.</td><td>The table is created on each new connection, so the app shows an empty list until the restore.</td></tr>
 <tr><td>Scanner reported pip and Flask CVEs.</td><td>Flask 3.1.3, pip removed from runtime image; 13 → 0 Python findings.</td></tr>
-<tr><td>Not every Runner allows privileged Docker-in-Docker.</td><td>Manual Kaniko job builds and pushes without a Docker daemon.</td></tr>
+<tr><td>The course uses GitLab, but the project is hosted on GitHub.</td><td>Same stages rewritten as a GitHub Actions workflow; GHCR replaces the GitLab Container Registry; the automatic <code>GITHUB_TOKEN</code> replaces <code>$CI_REGISTRY_PASSWORD</code>.</td></tr>
 <tr><td>Two Pods could fight over one RWO volume / SQLite file during an update.</td><td><code>replicas: 1</code> and <code>strategy: Recreate</code>.</td></tr>
 </table>
 
 <h2>8. Answers to the questions</h2>
 <div class="qa">
 <p><b>1. Why a Docker image instead of running on the host?</b> The image bundles the exact Python version, libraries and start command, so the app runs the same on any machine, in CI and in Kubernetes, without polluting or depending on the host. It is versioned, portable and is the unit Kubernetes deploys.</p>
-<p><b>2. Role of the GitLab pipeline?</b> It automates the path from commit to artefact: every push is tested, built into an image, published to the registry and scanned. This gives repeatable builds, fast feedback, and a traceable image tag (commit SHA) for deployment.</p>
+<p><b>2. Role of the CI/CD pipeline (GitHub Actions)?</b> It automates the path from commit to artefact: every push is tested, built into an image, published to the registry and scanned. This gives repeatable builds, fast feedback, and a traceable image tag (commit SHA) for deployment.</p>
 <p><b>3. ConfigMap vs Secret?</b> A ConfigMap holds ordinary settings (title, DB path). A Secret holds sensitive values; it is a separate object type that can be protected with different RBAC rules, is kept out of normal config dumps, and can be encrypted at rest.</p>
 <p><b>4. Why is Base64 not enough?</b> Base64 is a reversible encoding, not encryption: anyone who can read the Secret object (or its YAML in Git) decodes it with one command. Protection comes from RBAC, encryption at rest and keeping values out of Git.</p>
 <p><b>5. PV, PVC and Pod?</b> The PV is the actual storage resource (here a hostPath folder). The PVC is the application's request for storage; Kubernetes binds it to a matching PV. The Pod mounts the PVC at <code>/data</code>, so it never needs to know where the storage really is.</p>
