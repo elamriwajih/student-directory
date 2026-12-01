@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f4f6fb; color: #1d2433; margin: 0; }
+    main { max-width: 720px; margin: 40px auto; padding: 0 16px; }
+    h1 { margin-bottom: 4px; }
+    .meta { color: #5b6478; font-size: 14px; margin-bottom: 24px; }
+    .card { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 20px; }
+    form { display: flex; gap: 8px; flex-wrap: wrap; }
+    input { flex: 1 1 180px; padding: 9px 10px; border: 1px solid #c9cfdb; border-radius: 6px; font-size: 15px; }
+    button { padding: 9px 18px; border: 0; border-radius: 6px; background: #2f5bd3; color: #fff; font-size: 15px; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e6e9f0; }
+    th { font-size: 13px; text-transform: uppercase; color: #5b6478; }
+    .flash { padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
+    .flash.ok { background: #e3f6e8; color: #1c6b34; }
+    .flash.error { background: #fde8e8; color: #9b1c1c; }
+    .empty { color: #5b6478; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>{{ title }}</h1>
+  <div class="meta">Served by pod <code>{{ hostname }}</code> · Secret loaded: {{ "yes" if secret_loaded else "no (dev default)" }}</div>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
+  {% endwith %}
+
+  <div class="card">
+    <h2>Add a student</h2>
+    <form method="post" action="{{ url_for('add_student') }}">
+      <input name="name" placeholder="Name" required>
+      <input name="email" type="email" placeholder="Email" required>
+      <button type="submit">Add</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Students ({{ students|length }})</h2>
+    {% if students %}
+    <table>
+      <thead><tr><th>#</th><th>Name</th><th>Email</th></tr></thead>
+      <tbody>
+      {% for s in students %}<tr><td>{{ s.id }}</td><td>{{ s.name }}</td><td>{{ s.email }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No students yet. Add the first one above.</p>
+    {% endif %}
+  </div>
+</main>
+</body>
+</html>

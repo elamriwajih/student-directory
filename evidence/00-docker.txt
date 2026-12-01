@@ -1,0 +1,31 @@
+$ docker images student-directory
+IMAGE                   ID             DISK USAGE   CONTENT SIZE   EXTRA
+student-directory:1.0   71d5f679b0e2        206MB         49.7MB        
+student-directory:1.1   ce45d7a891c0        195MB         47.5MB   U    
+
+$ docker volume create student-data
+student-data
+
+$ docker run -d --name student-directory -p 8080:5000 -e APP_TITLE="Student Directory (Docker)" -v student-data:/data student-directory:1.1
+ec507a55148d6a64228afaa4bf5d4fa7ccf1c178172ecc4fadbe095c3682cb8e
+
+$ docker ps --filter name=^student-directory$ --format "table {{.Names}}	{{.Image}}	{{.Status}}	{{.Ports}}"
+NAMES               IMAGE                   STATUS                            PORTS
+student-directory   student-directory:1.1   Up 6 seconds (health: starting)   0.0.0.0:8080->5000/tcp
+
+$ docker exec student-directory id
+uid=10001(app) gid=10001(app) groups=10001(app)
+
+$ curl -s -o /dev/null -w "POST /add -> HTTP %{http_code}\n" -d "name=Yasmine&email=yasmine@school.tn" http://localhost:8080/add
+POST /add -> HTTP 302
+
+$ curl -s http://localhost:8080/ | grep -E "<h1>|@school"
+  <h1>Student Directory (Docker)</h1>
+      <tr><td>1</td><td>Yasmine</td><td>yasmine@school.tn</td></tr>
+
+$ docker logs student-directory 2>&1 | tail -4
+[2026-12-01 09:55:01 +0000] [8] [INFO] Booting worker with pid: 8
+172.17.0.1 - - [01/Dec/2026:09:55:02 +0000] "GET /healthz HTTP/1.1" 200 16 "-" "curl/8.5.0"
+172.17.0.1 - - [01/Dec/2026:09:55:02 +0000] "POST /add HTTP/1.1" 302 189 "-" "curl/8.5.0"
+172.17.0.1 - - [01/Dec/2026:09:55:02 +0000] "GET / HTTP/1.1" 200 2046 "-" "curl/8.5.0"
+

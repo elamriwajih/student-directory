@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: student-directory
+  labels:
+    app: student-directory
+spec:
+  # ONE replica: SQLite on a shared volume is not safe for multiple writers.
+  replicas: 1
+  strategy:
+    type: Recreate          # old Pod releases the RWO volume before the new one starts
+  selector:
+    matchLabels:
+      app: student-directory
+  template:
+    metadata:
+      labels:
+        app: student-directory
+      annotations:
+        # kubectl exec/cp/logs target the app container, not the init container
+        kubectl.kubernetes.io/default-container: student-directory
+    spec:
+      serviceAccountName: student-directory-app
+      automountServiceAccountToken: false    # the app never calls the Kubernetes API
+      imagePullSecrets:
+        - name: gitlab-registry               # created with kubectl create secret docker-registry (see README)
+      securityContext:                        # Pod-level (F4)
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # hostPath volumes ignore fsGroup and are created root-owned.
+        # This short-lived step only chowns /data so the non-root app can write.
+        - name: fix-data-permissions
+          image: registry.gitlab.com/YOUR_NAMESPACE/student-directory:latest
+          command: ["sh", "-c", "chown 10001:10001 /data && chmod 0770 /data"]
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "FOWNER"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: student-directory
+          image: registry.gitlab.com/YOUR_NAMESPACE/student-directory:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 5000
+          env:
+            - name: APP_TITLE
+              valueFrom:
+                configMapKeyRef:
+                  name: student-directory-config
+                  key: APP_TITLE
+            - name: DB_PATH
+              valueFrom:
+                configMapKeyRef:
+                  name: student-directory-config
+                  key: DB_PATH
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: student-directory-secret
+                  key: SECRET_KEY
+          securityContext:                    # Container-level (F4)
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data                # PVC: /data/students.db
+            - name: tmp
+              mountPath: /tmp                 # writable scratch for gunicorn + backup exercise
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: student-directory-pvc
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

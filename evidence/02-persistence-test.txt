@@ -1,0 +1,31 @@
+$ curl -s -o /dev/null -w "%{http_code}\n" -d "name=Ahmed&email=ahmed@school.tn" http://localhost:30080/add
+302
+
+$ curl -s -o /dev/null -w "%{http_code}\n" -d "name=Sara&email=sara@school.tn" http://localhost:30080/add
+302
+
+$ curl -s http://localhost:30080/ | grep -E "<h1>|served by|@school"
+  <h1>Student Directory</h1>
+      <tr><td>1</td><td>Ahmed</td><td>ahmed@school.tn</td></tr><tr><td>2</td><td>Sara</td><td>sara@school.tn</td></tr>
+
+$ kubectl get pods -l app=student-directory
+NAME                                 READY   STATUS    RESTARTS   AGE
+student-directory-599f8bc9c5-dmvj2   1/1     Running   0          22s
+
+$ kubectl delete pod -l app=student-directory
+pod "student-directory-599f8bc9c5-dmvj2" deleted
+
+$ kubectl wait --for=condition=Ready pod -l app=student-directory --timeout=120s
+pod/student-directory-599f8bc9c5-mb9ts condition met
+
+$ kubectl get pods -l app=student-directory
+NAME                                 READY   STATUS    RESTARTS   AGE
+student-directory-599f8bc9c5-mb9ts   1/1     Running   0          5s
+
+$ curl -s http://localhost:30080/ | grep -E "Served by|@school"
+  <div class="meta">Served by pod <code>student-directory-599f8bc9c5-mb9ts</code> · Secret loaded: yes</div>
+      <tr><td>1</td><td>Ahmed</td><td>ahmed@school.tn</td></tr><tr><td>2</td><td>Sara</td><td>sara@school.tn</td></tr>
+
+$ kubectl exec deploy/student-directory -- python -c "import sqlite3; print(sqlite3.connect(\"/data/students.db\").execute(\"select * from students\").fetchall())"
+[(1, 'Ahmed', 'ahmed@school.tn'), (2, 'Sara', 'sara@school.tn')]
+

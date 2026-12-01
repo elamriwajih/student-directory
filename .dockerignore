@@ -1,0 +1,14 @@
+.git
+.gitlab-ci.yml
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.db
+tests/
+k8s/
+docs/
+evidence/
+report/
+README.md

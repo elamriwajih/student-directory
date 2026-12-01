@@ -1,0 +1,17 @@
+# Claim that binds to student-directory-pv and is mounted at /data.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: student-directory-pvc
+  labels:
+    app: student-directory
+spec:
+  storageClassName: manual
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  selector:
+    matchLabels:
+      app: student-directory

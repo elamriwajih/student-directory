@@ -1,0 +1,27 @@
+$ kubectl get pod -l app=student-directory -o jsonpath="{.items[0].spec.securityContext}" ; echo
+{"fsGroup":10001,"runAsGroup":10001,"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}}
+
+$ kubectl get pod -l app=student-directory -o jsonpath="{.items[0].spec.containers[0].securityContext}" ; echo
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}
+
+$ kubectl exec deploy/student-directory -- id
+uid=10001(app) gid=10001(app) groups=10001(app)
+
+$ kubectl exec deploy/student-directory -- touch /app/hacked
+touch: cannot touch '/app/hacked': Read-only file system
+command terminated with exit code 1
+
+$ kubectl exec deploy/student-directory -- sh -c "grep Cap /proc/1/status"
+CapInh:	0000000000000000
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+CapAmb:	0000000000000000
+
+$ kubectl exec deploy/student-directory -- ls -ln /data
+total 12
+-rw-r--r-- 1 10001 10001 12288 Dec  1 09:52 students.db
+
+$ curl -s -o /dev/null -w "app still works after hardening: HTTP %{http_code}\n" http://localhost:30080/
+app still works after hardening: HTTP 200
+

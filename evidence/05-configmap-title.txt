@@ -1,0 +1,14 @@
+$ kubectl get configmap student-directory-config -o jsonpath="{.data}"; echo
+{"APP_TITLE":"CS353 Student Directory","DB_PATH":"/data/students.db"}
+
+$ kubectl exec deploy/student-directory -- printenv APP_TITLE DB_PATH
+CS353 Student Directory
+/data/students.db
+
+$ kubectl exec deploy/student-directory -- sh -c 'test -n "$SECRET_KEY" && echo "SECRET_KEY is set - value not printed"'
+SECRET_KEY is set - value not printed
+
+$ curl -s http://localhost:30080/ | grep -E "<h1>"
+  <h1>CS353 Student Directory</h1>
+
+# (earlier: APP_TITLE was "Student Directory"; ConfigMap patched, then: kubectl rollout restart deployment/student-directory)

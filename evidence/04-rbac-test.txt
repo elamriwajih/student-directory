@@ -1,0 +1,90 @@
+$ kubectl get role student-directory-readonly -o yaml | sed -n "/^rules:/,\$p"
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - pods/log
+  - services
+  - configmaps
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  - replicasets
+  verbs:
+  - get
+  - list
+  - watch
+
+$ kubectl get rolebinding student-viewer-readonly -o wide
+NAME                      ROLE                              AGE   USERS            GROUPS   SERVICEACCOUNTS
+student-viewer-readonly   Role/student-directory-readonly   49s   student-viewer            default/student-viewer
+
+$ kubectl auth can-i get pods --as=system:serviceaccount:default:student-viewer
+yes
+
+$ kubectl auth can-i list services --as=system:serviceaccount:default:student-viewer
+yes
+
+$ kubectl auth can-i get configmaps --as=system:serviceaccount:default:student-viewer
+yes
+
+$ kubectl auth can-i get secrets --as=system:serviceaccount:default:student-viewer
+no
+
+$ kubectl auth can-i create pods --as=system:serviceaccount:default:student-viewer
+no
+
+$ kubectl auth can-i delete pods --as=system:serviceaccount:default:student-viewer
+no
+
+$ kubectl auth can-i patch deployments.apps --as=system:serviceaccount:default:student-viewer
+no
+
+$ kubectl auth can-i delete deployments.apps --as=system:serviceaccount:default:student-viewer
+no
+
+$ kubectl auth can-i update configmaps --as=system:serviceaccount:default:student-viewer
+no
+
+$ kubectl get pods --as=student-viewer
+NAME                                 READY   STATUS    RESTARTS   AGE
+student-directory-7757b8f8d9-5hjrt   1/1     Running   0          9s
+
+$ kubectl get secret student-directory-secret --as=student-viewer
+Error from server (Forbidden): secrets "student-directory-secret" is forbidden: User "student-viewer" cannot get resource "secrets" in API group "" in the namespace "default"
+
+$ kubectl delete pod -l app=student-directory --as=student-viewer
+Error from server (Forbidden): pods "student-directory-7757b8f8d9-5hjrt" is forbidden: User "student-viewer" cannot delete resource "pods" in API group "" in the namespace "default"
+
+$ kubectl scale deployment student-directory --replicas=2 --as=student-viewer
+Error from server (Forbidden): deployments.apps "student-directory" is forbidden: User "student-viewer" cannot patch resource "deployments/scale" in API group "apps" in the namespace "default"
+
+$ kubectl auth can-i --list --as=system:serviceaccount:default:student-directory-app | head -20
+Resources                                       Non-Resource URLs                      Resource Names   Verbs
+selfsubjectreviews.authentication.k8s.io        []                                     []               [create]
+selfsubjectaccessreviews.authorization.k8s.io   []                                     []               [create]
+selfsubjectrulesreviews.authorization.k8s.io    []                                     []               [create]
+                                                [/.well-known/openid-configuration/]   []               [get]
+                                                [/.well-known/openid-configuration]    []               [get]
+                                                [/api/*]                               []               [get]
+                                                [/api]                                 []               [get]
+                                                [/apis/*]                              []               [get]
+                                                [/apis]                                []               [get]
+                                                [/healthz]                             []               [get]
+                                                [/healthz]                             []               [get]
+                                                [/livez]                               []               [get]
+                                                [/livez]                               []               [get]
+                                                [/openapi/*]                           []               [get]
+                                                [/openapi]                             []               [get]
+                                                [/openid/v1/jwks/]                     []               [get]
+                                                [/openid/v1/jwks]                      []               [get]
+                                                [/readyz]                              []               [get]
+                                                [/readyz]                              []               [get]
+

@@ -1,0 +1,50 @@
+# Part F3 - least-privilege RBAC.
+# 1) Identity used by the application Pod: no permissions at all.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: student-directory-app
+  labels:
+    app: student-directory
+automountServiceAccountToken: false
+---
+# 2) Read-only identity for an observer (e.g. a teaching assistant).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: student-viewer
+  labels:
+    app: student-directory
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: student-directory-readonly
+  labels:
+    app: student-directory
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "configmaps", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  # Secrets are deliberately NOT listed: a viewer must not read them.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: student-viewer-readonly
+  labels:
+    app: student-directory
+subjects:
+  - kind: ServiceAccount
+    name: student-viewer
+    namespace: default
+  - kind: User                     # lets you test with: kubectl --as=student-viewer
+    name: student-viewer
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: student-directory-readonly
+  apiGroup: rbac.authorization.k8s.io

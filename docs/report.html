@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CS353 Lab 10 Report</title>
+<style>
+@page { size: A4; margin: 13mm 14mm; }
+body { font-family: "Segoe UI", system-ui, Arial, sans-serif; font-size: 9.4pt; line-height: 1.38; color: #1b2230; }
+h1 { font-size: 16pt; margin: 0 0 2px; }
+h2 { font-size: 11.2pt; margin: 11px 0 4px; padding-bottom: 2px; border-bottom: 1.5px solid #2f5bd3; color: #1f3f99; }
+h3 { font-size: 9.8pt; margin: 7px 0 2px; }
+p { margin: 3px 0 5px; }
+ul { margin: 2px 0 5px 16px; padding: 0; } li { margin: 1px 0; }
+code { font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 8.3pt; background: #eef1f7; padding: 0 2px; border-radius: 2px; }
+pre { font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 7.4pt; line-height: 1.28; background: #f3f5fa; border: 1px solid #dde2ec; border-radius: 4px; padding: 5px 7px; margin: 3px 0 6px; white-space: pre-wrap; word-break: break-all; }
+.meta { color: #555f73; margin-bottom: 6px; }
+.box { border: 1.5px dashed #c0392b; color: #9b2c1f; padding: 8px; border-radius: 4px; margin: 4px 0 6px; font-size: 9pt; }
+table { border-collapse: collapse; width: 100%; margin: 3px 0 6px; font-size: 8.6pt; }
+th, td { border: 1px solid #d5dbe6; padding: 3px 5px; text-align: left; vertical-align: top; }
+th { background: #eef1f7; }
+.row { display: flex; gap: 10px; align-items: flex-start; }
+.row > * { flex: 1; min-width: 0; }
+img { max-width: 100%; border: 1px solid #ccd3e0; border-radius: 4px; }
+.cap { font-size: 8pt; color: #555f73; text-align: center; margin-top: 1px; }
+.qa p { margin: 1px 0 5px; }
+.qa b { color: #1f3f99; }
+.pb { break-before: page; }
+</style></head><body>
+
+<h1>CS353 Lab 10 — Student Directory: from a small web app to a secure Kubernetes deployment</h1>
+<div class="meta">Student: <b>__________________</b> &nbsp;·&nbsp; Group: <b>______</b> &nbsp;·&nbsp; GitLab project: <b>https://gitlab.com/&lt;namespace&gt;/student-directory</b> &nbsp;·&nbsp; Date: December 2026</div>
+
+<h2>1. Architecture</h2>
+<div class="row">
+<div>
+<p>The application is a Flask + SQLite <b>Student Directory</b> (list students, add one with a form). It is served by gunicorn inside a Docker image that GitLab CI tests, builds, pushes to the GitLab Container Registry and scans. Kubernetes pulls that image (with an <code>imagePullSecret</code>) and runs <b>one</b> Pod.</p>
+<ul>
+<li><b>ConfigMap</b> <code>student-directory-config</code>: <code>APP_TITLE</code>, <code>DB_PATH=/data/students.db</code>.</li>
+<li><b>Secret</b> <code>student-directory-secret</code>: <code>SECRET_KEY</code> (signs the Flask session cookie; dummy value).</li>
+<li><b>PV/PVC</b>: 1 Gi hostPath PV, claim mounted at <code>/data</code>.</li>
+<li><b>Service</b>: NodePort 30080 → container port 5000.</li>
+<li><b>RBAC</b>: read-only Role for <code>student-viewer</code>; the app's own ServiceAccount has no rights and no token.</li>
+</ul>
+</div>
+<pre style="flex:0.9">Student / Browser
+      │  http://localhost:30080
+      ▼
+Service  student-directory (NodePort)
+      ▼
+Deployment (replicas: 1, strategy: Recreate)
+      ▼
+Pod ─ container uid 10001, read-only rootfs
+ ├── env APP_TITLE, DB_PATH ◄── ConfigMap
+ ├── env SECRET_KEY        ◄── Secret
+ ├── /data ◄── PVC ──► PV (hostPath)
+ └── /tmp  ◄── emptyDir
+
+git push ─► GitLab CI: test → build → push → scan
+                         └─► Container Registry
+                               (:sha, :latest)</pre>
+</div>
+
+<h2>2. Part A &amp; B — Application and Docker image</h2>
+<p><code>app.py</code> reads <code>APP_TITLE</code>, <code>DB_PATH</code> and <code>SECRET_KEY</code> from the environment, creates the table on every connection (<code>CREATE TABLE IF NOT EXISTS</code>), validates the e-mail and exposes <code>/healthz</code> for probes. Five pytest tests cover listing, adding, validation, health and persistence across two app instances (<code>5 passed</code>).</p>
+<p>The <b>Dockerfile</b> is multi-stage: dependencies are installed into <code>/venv</code> in a build stage; the runtime stage runs <code>apt-get upgrade</code>, removes pip, creates user <b>10001</b>, sets <code>DB_PATH=/data/students.db</code>, declares <code>VOLUME /data</code>, a <code>HEALTHCHECK</code>, and starts gunicorn with <code>--worker-tmp-dir /tmp</code>.</p>
+<pre>$ docker build -t student-directory:1.1 .
+$ docker run -d --name student-directory -p 8080:5000 -e APP_TITLE="Student Directory (Docker)" -v student-data:/data student-directory:1.1
+$ docker ps --filter name=^student-directory$
+NAMES               IMAGE                   STATUS                    PORTS
+student-directory   student-directory:1.1   Up 6 seconds (health: starting)   0.0.0.0:8080->5000/tcp
+$ docker exec student-directory id            →  uid=10001(app) gid=10001(app)
+$ curl -d "name=Yasmine&email=yasmine@school.tn" http://localhost:8080/add   →  HTTP 302, record listed</pre>
+
+<h2>3. Part C — GitLab repository and CI/CD pipeline</h2>
+<table>
+<tr><th>Stage / job</th><th>Image</th><th>What it does</th></tr>
+<tr><td>test / <code>unit-tests</code></td><td>python:3.12-slim</td><td><code>pip install -r requirements-dev.txt</code>, <code>pytest</code>, JUnit report shown in the MR/pipeline</td></tr>
+<tr><td>build / <code>build-image</code></td><td>docker:27 + dind</td><td><code>docker build -t $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA .</code>, image saved as artifact</td></tr>
+<tr><td>push / <code>push-image</code></td><td>docker:27 + dind</td><td><code>docker login</code> with <code>$CI_REGISTRY_USER</code>/<code>$CI_REGISTRY_PASSWORD</code> (via <code>--password-stdin</code>), push <code>:sha</code> and <code>:latest</code> (default branch only)</td></tr>
+<tr><td>scan / <code>trivy-scan</code></td><td>aquasec/trivy</td><td>scans the pushed image, stores <code>trivy-report.txt</code> as an artifact</td></tr>
+<tr><td>push / <code>build-push-kaniko</code> (manual)</td><td>kaniko</td><td>alternative build + push when the Runner does not support privileged Docker-in-Docker</td></tr>
+</table>
+<div class="box"><b>Insert here:</b> screenshot of the successful pipeline (CI/CD → Pipelines) and of the image in Deploy → Container Registry.</div>
+
+<h2>4. Part D &amp; E — Kubernetes deployment, configuration and storage</h2>
+<pre>$ kubectl create secret docker-registry gitlab-registry --docker-server=registry.gitlab.com --docker-username=&lt;deploy-token-user&gt; --docker-password=****
+$ kubectl apply -f k8s/
+$ kubectl get deployment,pods,svc -l app=student-directory
+deployment.apps/student-directory   1/1     1            1           16s
+pod/student-directory-599f8bc9c5-dmvj2   1/1     Running   0          16s
+service/student-directory   NodePort   10.43.22.159   &lt;none&gt;   80:30080/TCP   16s
+$ kubectl get configmap student-directory-config -o jsonpath="{.data}"
+{"APP_TITLE":"CS353 Student Directory","DB_PATH":"/data/students.db"}
+$ kubectl describe secret student-directory-secret        (value never displayed)
+Type:  Opaque     Data ====  SECRET_KEY:  32 bytes
+$ kubectl get pv,pvc
+persistentvolume/student-directory-pv   1Gi  RWO  Retain  Bound  default/student-directory-pvc  manual
+persistentvolumeclaim/student-directory-pvc   Bound   student-directory-pv   1Gi   RWO   manual</pre>
+<p>The title was changed only by patching the ConfigMap and running <code>kubectl rollout restart deployment/student-directory</code>; the page then showed “CS353 Student Directory”. Inside the Pod, <code>test -n "$SECRET_KEY"</code> confirms the Secret is injected without printing it.</p>
+
+<div class="row">
+<div><img src="screenshots/app-kubernetes-added.png"><div class="cap">Fig. 1 — App on Kubernetes (NodePort 30080): title from ConfigMap, Secret loaded, a student added through the form.</div></div>
+<div><img src="screenshots/app-docker.png"><div class="cap">Fig. 2 — The same image run with Docker on port 8080 (Part B).</div></div>
+</div>
+
+<h3>Persistence across Pod recreation</h3>
+<pre>$ curl -d "name=Ahmed&amp;email=ahmed@school.tn" http://localhost:30080/add ; curl -d "name=Sara&amp;email=sara@school.tn" ...
+$ kubectl get pods -l app=student-directory           student-directory-599f8bc9c5-dmvj2   1/1   Running
+$ kubectl delete pod -l app=student-directory         pod "student-directory-599f8bc9c5-dmvj2" deleted
+$ kubectl wait --for=condition=Ready pod -l app=student-directory     pod/student-directory-599f8bc9c5-mb9ts condition met
+$ curl -s http://localhost:30080/ | grep -E "Served by|@school"
+  Served by pod student-directory-599f8bc9c5-mb9ts · Secret loaded: yes
+  1 Ahmed ahmed@school.tn   2 Sara sara@school.tn          ← same records, new Pod</pre>
+
+<h2>5. Part F — Security practices</h2>
+<h3>F1 — GitLab CI/CD variables</h3>
+<p>No credential is written in the repository. The pipeline uses GitLab's job-scoped <code>$CI_REGISTRY_USER</code>/<code>$CI_REGISTRY_PASSWORD</code>, piped to <code>docker login --password-stdin</code> so they never appear in the job log. Any extra credential (e.g. a Docker Hub token) is added in <i>Settings → CI/CD → Variables</i> as <b>Masked</b> and <b>Protected</b> (only protected branches/tags receive it). The Kubernetes registry Deploy Token is typed at deploy time and stored only in the cluster Secret.</p>
+<div class="box"><b>Insert here:</b> screenshot of Settings → CI/CD → Variables with values hidden.</div>
+
+<h3>F2 — Image vulnerability scan (Trivy 0.58)</h3>
+<table>
+<tr><th>Image</th><th>OS (Debian 13) findings</th><th>Python package findings</th></tr>
+<tr><td>1.0 (first build)</td><td>229: 0 Critical, 54 High, 80 Medium, 84 Low, 11 Unknown (3 with a fix)</td><td>13: Flask 3.1.1 (1 Low), pip 25.0.1 (10 Medium, 2 Low)</td></tr>
+<tr><td>1.1 (after fixes)</td><td>229 — unchanged, see below</td><td><b>0</b></td></tr>
+</table>
+<p><b>Actions taken:</b> upgraded Flask to 3.1.3; removed pip from the runtime image and the virtualenv (it is only needed at build time); kept <code>apt-get upgrade</code> in the Dockerfile. <b>Remaining:</b> the High OS findings (util-linux, sqlite, openssl QUIC, ncurses, systemd) are marked “affected, no fix yet” by Debian, and the 3 fixable ones (libzstd1, login.defs/passwd) were not yet in the Debian mirror at build time. Next steps: rebuild regularly (CI does it on every push), consider a smaller base (e.g. distroless or a minimal Python image) to remove unused packages such as util-linux and ncurses, and make the CI scan fail on <code>CRITICAL</code>. Full reports: <code>evidence/scan/</code>.</p>
+
+<h3>F3 — RBAC (least privilege)</h3>
+<pre>Role student-directory-readonly: get/list/watch on pods, pods/log, services, configmaps, persistentvolumeclaims, deployments, replicasets (NO secrets)
+RoleBinding student-viewer-readonly → ServiceAccount default/student-viewer and User student-viewer
+$ kubectl auth can-i get pods    --as=system:serviceaccount:default:student-viewer   yes
+$ kubectl auth can-i get secrets --as=system:serviceaccount:default:student-viewer   no
+$ kubectl auth can-i create pods / delete pods / patch deployments / update configmaps   no / no / no / no
+$ kubectl get pods --as=student-viewer                          → lists student-directory-7757b8f8d9-5hjrt  Running
+$ kubectl delete pod -l app=student-directory --as=student-viewer
+Error from server (Forbidden): pods "student-directory-..." is forbidden: User "student-viewer" cannot delete resource "pods" ...
+$ kubectl scale deployment student-directory --replicas=2 --as=student-viewer
+Error from server (Forbidden): ... cannot patch resource "deployments/scale" in API group "apps"</pre>
+
+<h3>F4 — Pod and container security context</h3>
+<pre>pod:       {"runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001,"fsGroup":10001,"seccompProfile":{"type":"RuntimeDefault"}}
+container: {"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true}
+$ kubectl exec deploy/student-directory -- id                 uid=10001(app) gid=10001(app)
+$ kubectl exec deploy/student-directory -- touch /app/hacked  touch: cannot touch '/app/hacked': Read-only file system
+$ kubectl exec deploy/student-directory -- grep CapEff /proc/1/status    CapEff: 0000000000000000
+$ curl http://localhost:30080/  → HTTP 200 (application still works after hardening)</pre>
+<p>Only <code>/data</code> (PVC) and <code>/tmp</code> (64 Mi emptyDir) are writable. A short init container with only <code>CHOWN</code>/<code>FOWNER</code> makes the hostPath folder owned by uid 10001, because hostPath volumes ignore <code>fsGroup</code>.</p>
+<h3>F5 — Secrets</h3>
+<p><code>k8s/secret.yaml</code> contains only a dummy value; for a real value use <code>kubectl create secret generic ... --from-literal</code> so it never enters Git. Viewers are not allowed to read Secrets (F3), and production clusters should enable encryption at rest.</p>
+
+<h2>6. Part H — Backup and restore</h2>
+<pre>$ POD=$(kubectl get pods -l app=student-directory -o jsonpath="{.items[0].metadata.name}")      student-directory-6bb9db58cd-fwdlk
+$ kubectl exec $POD -- python -c "import sqlite3; src=sqlite3.connect('/data/students.db'); dst=sqlite3.connect('/tmp/students-backup.db'); src.backup(dst); ..."
+$ kubectl cp "${POD}:/tmp/students-backup.db" "./students-backup.db"     → 12288 bytes, [(1,'Ahmed',...), (2,'Sara',...)]
+$ kubectl exec $POD -- rm /data/students.db           → page shows "Students (0) – No students yet"
+$ kubectl cp "./students-backup.db" "${POD}:/data/students.db"   → page shows "Students (2)": Ahmed, Sara</pre>
+
+<h2>7. Problems encountered and solutions</h2>
+<table>
+<tr><th>Problem</th><th>Solution</th></tr>
+<tr><td>Non-root app could not write to the hostPath volume (created root-owned; <code>fsGroup</code> is ignored for hostPath).</td><td>Init container with only CHOWN/FOWNER capabilities runs <code>chown 10001:10001 /data</code>.</td></tr>
+<tr><td>gunicorn and Python need writable paths, which conflicts with <code>readOnlyRootFilesystem</code>.</td><td><code>--worker-tmp-dir /tmp</code> + emptyDir at <code>/tmp</code>; <code>PYTHONDONTWRITEBYTECODE=1</code>.</td></tr>
+<tr><td><code>kubectl exec</code>/<code>cp</code> printed “Defaulted container … out of … fix-data-permissions (init)”.</td><td>Annotation <code>kubectl.kubernetes.io/default-container: student-directory</code>.</td></tr>
+<tr><td>Deleting the DB file (Part H) would break queries with “no such table”.</td><td>The table is created on each new connection, so the app shows an empty list until the restore.</td></tr>
+<tr><td>Scanner reported pip and Flask CVEs.</td><td>Flask 3.1.3, pip removed from runtime image; 13 → 0 Python findings.</td></tr>
+<tr><td>Not every Runner allows privileged Docker-in-Docker.</td><td>Manual Kaniko job builds and pushes without a Docker daemon.</td></tr>
+<tr><td>Two Pods could fight over one RWO volume / SQLite file during an update.</td><td><code>replicas: 1</code> and <code>strategy: Recreate</code>.</td></tr>
+</table>
+
+<h2>8. Answers to the questions</h2>
+<div class="qa">
+<p><b>1. Why a Docker image instead of running on the host?</b> The image bundles the exact Python version, libraries and start command, so the app runs the same on any machine, in CI and in Kubernetes, without polluting or depending on the host. It is versioned, portable and is the unit Kubernetes deploys.</p>
+<p><b>2. Role of the GitLab pipeline?</b> It automates the path from commit to artefact: every push is tested, built into an image, published to the registry and scanned. This gives repeatable builds, fast feedback, and a traceable image tag (commit SHA) for deployment.</p>
+<p><b>3. ConfigMap vs Secret?</b> A ConfigMap holds ordinary settings (title, DB path). A Secret holds sensitive values; it is a separate object type that can be protected with different RBAC rules, is kept out of normal config dumps, and can be encrypted at rest.</p>
+<p><b>4. Why is Base64 not enough?</b> Base64 is a reversible encoding, not encryption: anyone who can read the Secret object (or its YAML in Git) decodes it with one command. Protection comes from RBAC, encryption at rest and keeping values out of Git.</p>
+<p><b>5. PV, PVC and Pod?</b> The PV is the actual storage resource (here a hostPath folder). The PVC is the application's request for storage; Kubernetes binds it to a matching PV. The Pod mounts the PVC at <code>/data</code>, so it never needs to know where the storage really is.</p>
+<p><b>6. How did you verify data survives Pod recreation?</b> Added Ahmed and Sara, deleted the Pod, waited for the Deployment's new Pod (different name shown on the page), and the same two records were listed and also read directly from <code>/data/students.db</code> with <code>kubectl exec</code>.</p>
+<p><b>7. Why run as non-root?</b> If the app is compromised, the attacker only has an unprivileged user: they cannot change system files, install tools, or easily escape to the node. Combined with a read-only root filesystem and no capabilities, the damage is limited.</p>
+<p><b>8. Least privilege in RBAC?</b> Each user or ServiceAccount receives only the verbs and resources its task needs. The viewer can get/list/watch the app's objects but cannot change anything or read Secrets; the app's own account has no API rights at all.</p>
+<p><b>9. What did the scan show, what would you improve?</b> No Critical issues; 54 High OS findings in Debian packages mostly without a fix yet, and 13 Python findings (pip, Flask) which I fixed. Next: rebuild often, use a minimal/distroless base, and fail the pipeline on Critical findings.</p>
+<p><b>10. Does a clean scan guarantee security?</b> No. Scanners only find <i>known</i> CVEs in packages they recognise; they miss zero-days, logic bugs in our code, weak configuration, leaked secrets and runtime attacks. Scanning is one layer next to RBAC, security contexts, updates and monitoring.</p>
+<p><b>11. Why copy the backup to my computer?</b> A copy inside the same Pod or PVC is lost together with the original if the Pod, volume or node fails or is deleted. Copying it out keeps it independent.</p>
+<p><b>12. Persistent storage vs backup?</b> Persistent storage keeps the <i>current</i> data alive across Pod restarts. A backup is a separate, point-in-time copy that lets you recover after deletion, corruption or loss of the storage itself; a deleted record on a PV is gone, but it is still in yesterday's backup.</p>
+<p><b>13. Why store backups separately?</b> So one incident (disk failure, deleted namespace, ransomware, wrong command) cannot destroy both the data and its backup — the idea behind the 3-2-1 rule.</p>
+<p><b>14. Why test the restore?</b> A backup is only useful if it can be restored. Testing proves the file is complete and consistent, that the procedure and permissions work, and how long recovery takes — before a real emergency.</p>
+</div>
+</body></html>

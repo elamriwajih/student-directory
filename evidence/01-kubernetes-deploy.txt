@@ -1,0 +1,52 @@
+$ kubectl create secret docker-registry gitlab-registry --docker-server=registry.gitlab.com --docker-username=DEPLOY_TOKEN_USER --docker-password=DEPLOY_TOKEN_VALUE
+secret/gitlab-registry created
+
+$ kubectl apply -f k8s/rbac.yaml -f k8s/configmap.yaml -f k8s/secret.yaml -f k8s/pv.yaml -f k8s/pvc.yaml -f k8s/deployment.yaml -f k8s/service.yaml
+serviceaccount/student-directory-app created
+serviceaccount/student-viewer created
+role.rbac.authorization.k8s.io/student-directory-readonly created
+rolebinding.rbac.authorization.k8s.io/student-viewer-readonly created
+configmap/student-directory-config created
+secret/student-directory-secret created
+persistentvolume/student-directory-pv created
+persistentvolumeclaim/student-directory-pvc created
+deployment.apps/student-directory created
+service/student-directory created
+
+$ kubectl rollout status deployment/student-directory --timeout=120s
+Waiting for deployment "student-directory" rollout to finish: 0 of 1 updated replicas are available...
+deployment "student-directory" successfully rolled out
+
+$ kubectl get deployment,pods,svc -l app=student-directory -o wide
+NAME                                READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS          IMAGES                  SELECTOR
+deployment.apps/student-directory   1/1     1            1           16s   student-directory   student-directory:1.0   app=student-directory
+
+NAME                                     READY   STATUS    RESTARTS   AGE   IP          NODE   NOMINATED NODE   READINESS GATES
+pod/student-directory-599f8bc9c5-dmvj2   1/1     Running   0          16s   10.42.0.4   vm     <none>           <none>
+
+NAME                        TYPE       CLUSTER-IP     EXTERNAL-IP   PORT(S)        AGE   SELECTOR
+service/student-directory   NodePort   10.43.22.159   <none>        80:30080/TCP   16s   app=student-directory
+
+$ kubectl get configmap student-directory-config
+NAME                       DATA   AGE
+student-directory-config   2      16s
+
+$ kubectl describe secret student-directory-secret
+Name:         student-directory-secret
+Namespace:    default
+Labels:       app=student-directory
+Annotations:  <none>
+
+Type:  Opaque
+
+Data
+====
+SECRET_KEY:  32 bytes
+
+$ kubectl get pv,pvc
+NAME                                    CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                           STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
+persistentvolume/student-directory-pv   1Gi        RWO            Retain           Bound    default/student-directory-pvc   manual         <unset>                          17s
+
+NAME                                          STATUS   VOLUME                 CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/student-directory-pvc   Bound    student-directory-pv   1Gi        RWO            manual         <unset>                 17s
+

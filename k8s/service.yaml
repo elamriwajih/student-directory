@@ -1,0 +1,17 @@
+# Exposes the Pod. Open http://localhost:30080 (Docker Desktop NodePort)
+# or: kubectl port-forward svc/student-directory 8080:80
+apiVersion: v1
+kind: Service
+metadata:
+  name: student-directory
+  labels:
+    app: student-directory
+spec:
+  type: NodePort
+  selector:
+    app: student-directory
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30080

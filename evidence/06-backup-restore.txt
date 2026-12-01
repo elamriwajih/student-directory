@@ -1,0 +1,25 @@
+$ POD=$(kubectl get pods -l app=student-directory -o jsonpath="{.items[0].metadata.name}"); echo $POD
+student-directory-6bb9db58cd-fwdlk
+
+$ kubectl exec $POD -- python -c "import sqlite3; src=sqlite3.connect('/data/students.db'); dst=sqlite3.connect('/tmp/students-backup.db'); src.backup(dst); dst.close(); src.close()" && echo backup created
+backup created
+
+$ kubectl cp "${POD}:/tmp/students-backup.db" "./students-backup.db"
+tar: Removing leading `/' from member names
+
+$ ls -l students-backup.db; python3 -c "import sqlite3; print(sqlite3.connect(\"students-backup.db\").execute(\"select * from students\").fetchall())"
+-rw-r--r-- 1 root root 12288 Dec  1 09:54 students-backup.db
+[(1, 'Ahmed', 'ahmed@school.tn'), (2, 'Sara', 'sara@school.tn')]
+
+$ kubectl exec $POD -- rm /data/students.db
+
+$ curl -s http://localhost:30080/ | grep -E "Students \(|No students|@school"
+    <h2>Students (0)</h2>
+    <p class="empty">No students yet. Add the first one above.</p>
+
+$ kubectl cp "./students-backup.db" "${POD}:/data/students.db"
+
+$ curl -s http://localhost:30080/ | grep -E "Students \(|@school"
+    <h2>Students (2)</h2>
+      <tr><td>1</td><td>Ahmed</td><td>ahmed@school.tn</td></tr><tr><td>2</td><td>Sara</td><td>sara@school.tn</td></tr>
+
